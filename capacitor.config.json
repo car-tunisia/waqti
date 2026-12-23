@@ -1,0 +1,10 @@
+{
+  "appId": "tn.waqti.app",
+  "appName": "وقتي",
+  "webDir": "www",
+  "backgroundColor": "#1a69b0",
+  "plugins": {
+    "LocalNotifications": { "smallIcon": "ic_stat_waqti", "iconColor": "#0B57A4" },
+    "SystemBars": { "insetsHandling": "css", "style": "DARK" }
+  }
+}
