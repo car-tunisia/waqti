@@ -1,0 +1,78 @@
+# Builds the Waqti app on GitHub's computers and puts waqti.apk in Releases.
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: apk
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      WAQTI_BUILD: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      # A new version can be sent as one file, waqti-project.zip. It is opened here and saved as normal files.
+      - name: Open the project zip
+        run: |
+          if [ -f waqti-project.zip ]; then
+            unzip -qo waqti-project.zip && rm waqti-project.zip
+            git config user.name "waqti-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -qm "Open the project files"
+            git push origin HEAD:main
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      # The key that signs every update. Made once, then kept in a draft release that only the owner can see. Never delete that draft.
+      - name: Signing key
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          API="repos/$GITHUB_REPOSITORY/releases"
+          LIST=$(gh api "$API?per_page=100" --paginate --jq '.[] | select(.tag_name=="signing-key") | .assets[] | "\(.name) \(.id)"')
+          if [ -n "$LIST" ]; then
+            while read -r NAME ID; do gh api -H "Accept: application/octet-stream" "$API/assets/$ID" > "$NAME"; done <<< "$LIST"
+          else
+            openssl rand -hex 16 > waqti-password.txt
+            PW=$(cat waqti-password.txt); echo "::add-mask::$PW"
+            keytool -genkeypair -keystore waqti.jks -storetype PKCS12 -alias waqti -keyalg RSA -keysize 2048 -validity 10950 -storepass "$PW" -keypass "$PW" -dname "CN=Waqti"
+            gh release create signing-key waqti.jks waqti-password.txt -R "$GITHUB_REPOSITORY" --draft --title "signing-key (keep, do not publish)" --notes "The key that signs Waqti updates. Keep this draft. Do not publish or delete it."
+          fi
+          PW=$(cat waqti-password.txt); echo "::add-mask::$PW"
+          keytool -list -keystore waqti.jks -storepass "$PW" -alias waqti > /dev/null
+          echo "WAQTI_KEY_PASSWORD=$PW" >> "$GITHUB_ENV"
+          echo "WAQTI_KEYSTORE_FILE=$RUNNER_TEMP/waqti.jks" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npx cap sync android
+      - name: Build
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease bundleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/waqti.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/waqti-play-store.aab"
+      - name: Check the APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose "$RUNNER_TEMP/waqti.apk"
+          "$BT/aapt2" dump badging "$RUNNER_TEMP/waqti.apk" | grep -E "^(package|sdkVersion|targetSdk|uses-permission|application-label:)"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: waqti-play-store
+          path: ${{ runner.temp }}/waqti-play-store.aab
+      - name: Put it in Releases
+        run: |
+          V="v1.${{ github.run_number }}"
+          if gh release view "$V" >/dev/null 2>&1; then gh release upload "$V" "$RUNNER_TEMP/waqti.apk" --clobber
+          else gh release create "$V" "$RUNNER_TEMP/waqti.apk" --target main --latest --title "Waqti 1.${{ github.run_number }}" --notes "Waqti pour Android. Habbat waqti.apk."; fi
