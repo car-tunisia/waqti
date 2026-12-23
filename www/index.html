@@ -698,12 +698,17 @@ $('instN').onclick=()=>{$('inst').hidden=true;try{localStorage.waqtiNo=1}catch{}
    Website: the browser only lets a page notify while it is open. */
 const WEB=!NAT&&'Notification' in window&&'serviceWorker' in navigator,ON=()=>cfg.rem&&(NAT||WEB&&Notification.permission==='granted');
 const bell=()=>{$('bell').hidden=!(NAT||WEB);$('bellS').setAttribute('aria-checked',ON());$('bellTry').hidden=!ON();
-  $('bellT').textContent=NAT?(ON()?`${cfg.lead} دقايق من قبل، حتى و التطبيق مسكّر.`:'كلمة تشجّعك، حتى و التطبيق مسكّر و بلا إنترنت.'):ON()?'يخدم كي يبدا وقتي محلول. و هو مسكّر؟ إستعمل الكالندري اللوطة.':'كلمة تشجّعك قبل كل صلاة، كي يبدا وقتي محلول.'};
+  $('bellT').textContent=NAT?(ON()&&quiet?'التليفون حاطّو صامت. إضغط مطوّل على تنبيه من وقتي، و إختار «تنبيه» ولا «Par défaut».':ON()?`${cfg.lead} دقايق من قبل، حتى و التطبيق مسكّر.`:'كلمة تشجّعك، حتى و التطبيق مسكّر و بلا إنترنت.'):ON()?'يخدم كي يبدا وقتي محلول. و هو مسكّر؟ إستعمل الكالندري اللوطة.':'كلمة تشجّعك قبل كل صلاة، كي يبدا وقتي محلول.'};
+// A phone can turn a channel silent and keep it so for ever. This one is new, important, and has its own sound.
+const CH='salat-bell';let quiet=false;
+const chan=NAT?LN.createChannel({id:CH,name:'تنبيه الصلاة',description:'صوت خفيف قبل كل صلاة بدقايق',importance:5,visibility:1,vibration:true,sound:'waqti_bell.wav'}).then(()=>LN.deleteChannel({id:'salat'})).catch(()=>{}):null;
+const hush=async()=>{if(!NAT)return;try{await chan;const c=(await LN.listChannels()).channels.find(x=>x.id===CH);const q=!!c&&c.importance<3;if(q!==quiet){quiet=q;bell()}}catch{}};
 let plannedKey='',job=Promise.resolve(),wait=0;
 async function schedule(){
+  await chan;
   const L=ON()?reminders(21):[],key=JSON.stringify(L.map(x=>[x.id,x.at,x.title,x.body]));if(key===plannedKey)return;
   const old=(await LN.getPending()).notifications;if(old.length)await LN.cancel({notifications:old.map(x=>({id:x.id}))});
-  if(L.length)await LN.schedule({notifications:L.map(x=>({id:x.id,title:x.title,body:x.body,channelId:'salat',schedule:{at:new Date(x.at),allowWhileIdle:true}}))});
+  if(L.length)await LN.schedule({notifications:L.map(x=>({id:x.id,title:x.title,body:x.body,channelId:CH,sound:'waqti_bell.wav',schedule:{at:new Date(x.at),allowWhileIdle:true}}))});
   plannedKey=key;
 }
 const show1=(t,b,tag)=>navigator.serviceWorker.ready.then(r=>r.showNotification(t,{body:b,tag,icon:'icons/icon-192.png',badge:'icons/icon-192.png',lang:'ar',dir:'rtl'}));
@@ -717,9 +722,9 @@ $('bellS').onclick=async()=>{
   if(!ok)return $('bellT').textContent=NAT?'التليفون مانع التنبيه. حلّ إعدادات التليفون، التطبيقات، وقتي، و إسمح بالإشعارات.':'المتصفح مانع التنبيه. إسمح بيه من إعدادات الموقع.';
   put('cfg',{...cfg,kind:'cfg',day:'z',rem:true});onPlan()};
 $('bellTry').onclick=async()=>{const r=plan(today()).pr.asr,b=cheer(today(),r);
-  if(NAT){await LN.schedule({notifications:[{id:1,title:'هكّا يجيك التنبيه',body:b,channelId:'salat',schedule:{at:new Date(Date.now()+5e3),allowWhileIdle:true}}]});$('bellT').textContent='سكّر التطبيق توّة، و إستنّى 5 ثواني.'}
+  if(NAT){await LN.schedule({notifications:[{id:2+Date.now()%9000,title:'هكّا يجيك التنبيه',body:b,channelId:CH,sound:'waqti_bell.wav',schedule:{at:new Date(Date.now()+5e3),allowWhileIdle:true}}]});$('bellT').textContent='سكّر التطبيق توّة، و إستنّى 5 ثواني.'}
   else show1('هكّا يجيك التنبيه',b,'try')};
-if(NAT){LN.createChannel({id:'salat',name:'تنبيه الصلاة',description:'قبل كل صلاة بدقايق',importance:4,visibility:1,vibration:true}).catch(()=>{});
+if(NAT){
   LN.addListener('localNotificationActionPerformed',()=>{day=today();show('day')});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(day<today())day=today();render()}})}
 
@@ -734,7 +739,7 @@ if(NAT){const AP=window.capacitorApp?.App;
   AP?.addListener('backButton',()=>{const d=[...document.querySelectorAll('dialog[open]')].pop();if(d&&d.id!=='hi')d.close();else if(!d&&tab!=='day')show('day');else AP.minimizeApp()});
   // reminders switched off from the phone's own settings: say so instead of staying silent
   const check=()=>cfg.rem&&LN.checkPermissions().then(p=>{if(p.display!=='granted'){put('cfg',{...cfg,kind:'cfg',day:'z',rem:false});onPlan();$('bellT').textContent='التليفون مانع التنبيه. عاود شعّلو من هنا.'}}).catch(()=>{});
-  check();document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()})}
+  check();hush();document.addEventListener('visibilitychange',()=>{if(!document.hidden){check();hush()}})}
 onPlan();setTimeout(hello,350);
 
 use('downloads').then(dl=>{if(!dl)return;$('ics').hidden=$('icsNote').hidden=false;$('ics').onclick=()=>dl.save({filename:`waqti-${today()}.ics`,data:ics()}).then(()=>{$('icsNote').textContent='حلّ الملف باش يتزاد للكالندري. عاودها كان بدّلت نهارك.'},e=>{if(e?.code!=='declined')$('icsNote').textContent='ما نجّمناش نسجّلو الملف هنا. جرّب من المتصفح ولا الحاسوب.'})});
